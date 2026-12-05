@@ -37,6 +37,14 @@ pub mod solana_nft_staking_core {
         crate::instructions::burn_staked_nft::handle_burn_staked_nft(ctx)
     }
 
+    pub fn update_oracle(ctx: Context<UpdateOracle>) -> Result<()> {
+        crate::instructions::update_oracle::handle_update_oracle(ctx)
+    }
+
+    pub fn transfer_nft(ctx: Context<TransferNft>) -> Result<()> {
+        crate::instructions::transfer_nft::handle_transfer_nft(ctx)
+    }
+
     pub fn stake(ctx: Context<Stake>) -> Result<()> {
         crate::instructions::stake::handle_stake(ctx)
     }

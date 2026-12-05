@@ -1,12 +1,20 @@
-use anchor_lang::{prelude::*, solana_program::program::invoke};
-use anchor_spl::{token::Mint, token::Token};
+use anchor_lang::{
+    prelude::*,
+    solana_program::program::invoke,
+    system_program,
+};
+use anchor_spl::token::{Mint, Token};
 use mpl_core::{
     instructions::CreateCollectionV2Builder,
-    types::{Attribute, Attributes, Plugin, PluginAuthority, PluginAuthorityPair},
+    types::{
+        Attribute, Attributes, ExternalCheckResult, ExternalPluginAdapterInitInfo,
+        HookableLifecycleEvent, OracleInitInfo, Plugin, PluginAuthority, PluginAuthorityPair,
+        ValidationResultsOffset,
+    },
 };
 
 use crate::{
-    constants::CONFIG_SEED,
+    constants::{CONFIG_SEED, CRANK_VAULT_FUNDING, ORACLE_SEED, VAULT_SEED},
     core_cpi::{core_pubkey, to_anchor_instruction, Core},
     state::Config,
 };
@@ -32,6 +40,16 @@ pub struct CreateCollection<'info> {
         mint::authority = config
     )]
     pub reward_mint: Account<'info, Mint>,
+    #[account(
+        init,
+        payer = payer,
+        space = 0,
+        seeds = [VAULT_SEED],
+        bump,
+        owner = system_program.key()
+    )]
+    /// CHECK: This is initialized as a system-owned PDA and only holds crank lamports.
+    pub crank_vault: UncheckedAccount<'info>,
     pub system_program: Program<'info, System>,
     pub token_program: Program<'info, Token>,
     pub core_program: Program<'info, Core>,
@@ -58,6 +76,20 @@ pub fn handle_create_collection(
             }),
             authority: Some(PluginAuthority::UpdateAuthority),
         }])
+        .external_plugin_adapters(vec![ExternalPluginAdapterInitInfo::Oracle(
+            OracleInitInfo {
+                base_address: core_pubkey(
+                    Pubkey::find_program_address(&[ORACLE_SEED], &crate::ID).0,
+                ),
+                init_plugin_authority: None,
+                lifecycle_checks: vec![(
+                    HookableLifecycleEvent::Transfer,
+                    ExternalCheckResult { flags: 4 },
+                )],
+                base_address_config: None,
+                results_offset: Some(ValidationResultsOffset::Anchor),
+            },
+        )])
         .instruction();
     let instruction = to_anchor_instruction(instruction);
 
@@ -72,11 +104,23 @@ pub fn handle_create_collection(
         ],
     )?;
 
+    system_program::transfer(
+        CpiContext::new(
+            system_program::ID,
+            system_program::Transfer {
+                from: ctx.accounts.payer.to_account_info(),
+                to: ctx.accounts.crank_vault.to_account_info(),
+            },
+        ),
+        CRANK_VAULT_FUNDING,
+    )?;
+
     ctx.accounts.config.authority = ctx.accounts.payer.key();
     ctx.accounts.config.collection = ctx.accounts.collection.key();
     ctx.accounts.config.reward_mint = ctx.accounts.reward_mint.key();
     ctx.accounts.config.reward_rate = reward_rate;
     ctx.accounts.config.bump = ctx.bumps.config;
+    ctx.accounts.config.last_rewarded_boundary = -1;
 
     Ok(())
 }

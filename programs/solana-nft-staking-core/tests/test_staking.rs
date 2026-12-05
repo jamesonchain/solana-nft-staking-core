@@ -87,6 +87,86 @@ fn claim_rewards_instruction(
     ))
 }
 
+fn update_oracle_instruction(
+    program_id: Pubkey,
+    caller: Pubkey,
+    config: Pubkey,
+    oracle: Pubkey,
+    crank_vault: Pubkey,
+) -> Instruction {
+    lite_instruction(AnchorInstruction::new_with_bytes(
+        program_id,
+        &solana_nft_staking_core::instruction::UpdateOracle {}.data(),
+        solana_nft_staking_core::accounts::UpdateOracle {
+            caller,
+            config,
+            oracle,
+            crank_vault,
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+    ))
+}
+
+fn program_transfer_instruction(
+    program_id: Pubkey,
+    owner: Pubkey,
+    config: Pubkey,
+    collection: Pubkey,
+    asset: Pubkey,
+    oracle: Pubkey,
+    new_owner: Pubkey,
+) -> Instruction {
+    lite_instruction(AnchorInstruction::new_with_bytes(
+        program_id,
+        &solana_nft_staking_core::instruction::TransferNft {}.data(),
+        solana_nft_staking_core::accounts::TransferNft {
+            owner,
+            config,
+            collection,
+            asset,
+            oracle,
+            new_owner,
+            system_program: system_program::ID,
+            core_program: Pubkey::new_from_array(mpl_core::ID.to_bytes()),
+        }
+        .to_account_metas(None),
+    ))
+}
+
+fn core_transfer_instruction(
+    asset: Pubkey,
+    collection: Pubkey,
+    payer: Pubkey,
+    new_owner: Pubkey,
+    oracle: Pubkey,
+) -> Instruction {
+    let oracle_meta = solana_program_3::instruction::AccountMeta::new_readonly(
+        solana_program_3::pubkey::Pubkey::new_from_array(oracle.to_bytes()),
+        false,
+    );
+    lite_instruction(
+        TransferV1Builder::new()
+            .asset(solana_program_3::pubkey::Pubkey::new_from_array(
+                asset.to_bytes(),
+            ))
+            .collection(Some(solana_program_3::pubkey::Pubkey::new_from_array(
+                collection.to_bytes(),
+            )))
+            .payer(solana_program_3::pubkey::Pubkey::new_from_array(
+                payer.to_bytes(),
+            ))
+            .authority(Some(solana_program_3::pubkey::Pubkey::new_from_array(
+                payer.to_bytes(),
+            )))
+            .new_owner(solana_program_3::pubkey::Pubkey::new_from_array(
+                new_owner.to_bytes(),
+            ))
+            .add_remaining_account(oracle_meta)
+            .instruction(),
+    )
+}
+
 fn reward_balance(svm: &LiteSVM, reward_account: Pubkey) -> u64 {
     let account = svm.get_account(&lite_pubkey(reward_account)).unwrap();
     let mut data: &[u8] = &account.data;
@@ -136,6 +216,16 @@ fn test_create_stake_and_unstake() {
         &program_id,
     )
     .0;
+    let crank_vault = Pubkey::find_program_address(
+        &[solana_nft_staking_core::constants::VAULT_SEED],
+        &program_id,
+    )
+    .0;
+    let oracle = Pubkey::find_program_address(
+        &[solana_nft_staking_core::constants::ORACLE_SEED],
+        &program_id,
+    )
+    .0;
     let stake_record = Pubkey::find_program_address(
         &[
             solana_nft_staking_core::constants::STAKE_SEED,
@@ -162,6 +252,8 @@ fn test_create_stake_and_unstake() {
         .unwrap();
     svm.airdrop(&lite_pubkey(attacker.pubkey()), 1_000_000_000)
         .unwrap();
+    svm.airdrop(&lite_pubkey(recipient.pubkey()), 1_000_000_000)
+        .unwrap();
 
     let create_collection = lite_instruction(AnchorInstruction::new_with_bytes(
         program_id,
@@ -176,6 +268,7 @@ fn test_create_stake_and_unstake() {
             collection: collection.pubkey(),
             config,
             reward_mint: reward_mint.pubkey(),
+            crank_vault,
             system_program: system_program::ID,
             token_program: anchor_spl::token::ID,
             core_program: Pubkey::new_from_array(mpl_core::ID.to_bytes()),
@@ -189,6 +282,20 @@ fn test_create_stake_and_unstake() {
         &[&payer, &collection, &reward_mint],
     )
     .unwrap_or_else(|error| panic!("{error}"));
+
+    let mut clock: solana_clock::Clock = svm.get_sysvar();
+    clock.slot = 100;
+    clock.unix_timestamp = 10 * 60 * 60;
+    svm.set_sysvar(&clock);
+    let oracle_update = update_oracle_instruction(
+        program_id,
+        payer.pubkey(),
+        config,
+        oracle,
+        crank_vault,
+    );
+    send(&mut svm, payer.pubkey(), &[oracle_update], &[&payer])
+        .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(total_staked(&svm, collection.pubkey()), 0);
 
     let mint_nft = lite_instruction(AnchorInstruction::new_with_bytes(
@@ -234,7 +341,6 @@ fn test_create_stake_and_unstake() {
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(total_staked(&svm, collection.pubkey()), 1);
 
-    let mut clock: solana_clock::Clock = svm.get_sysvar();
     clock.slot = 1_000;
     clock.unix_timestamp += 600;
     svm.set_sysvar(&clock);
@@ -284,24 +390,12 @@ fn test_create_stake_and_unstake() {
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(reward_balance(&svm, reward_account), first_claim_balance);
 
-    let frozen_transfer = lite_instruction(
-        TransferV1Builder::new()
-            .asset(solana_program_3::pubkey::Pubkey::new_from_array(
-                asset.pubkey().to_bytes(),
-            ))
-            .collection(Some(solana_program_3::pubkey::Pubkey::new_from_array(
-                collection.pubkey().to_bytes(),
-            )))
-            .payer(solana_program_3::pubkey::Pubkey::new_from_array(
-                payer.pubkey().to_bytes(),
-            ))
-            .authority(Some(solana_program_3::pubkey::Pubkey::new_from_array(
-                payer.pubkey().to_bytes(),
-            )))
-            .new_owner(solana_program_3::pubkey::Pubkey::new_from_array(
-                recipient.pubkey().to_bytes(),
-            ))
-            .instruction(),
+    let frozen_transfer = core_transfer_instruction(
+        asset.pubkey(),
+        collection.pubkey(),
+        payer.pubkey(),
+        recipient.pubkey(),
+        oracle,
     );
     let frozen_error = send(&mut svm, payer.pubkey(), &[frozen_transfer], &[&payer])
         .expect_err("a staked asset must reject transfers");
@@ -341,24 +435,12 @@ fn test_create_stake_and_unstake() {
     assert!(svm.get_account(&lite_pubkey(stake_record)).is_none());
 
     svm.expire_blockhash();
-    let thawed_transfer = lite_instruction(
-        TransferV1Builder::new()
-            .asset(solana_program_3::pubkey::Pubkey::new_from_array(
-                asset.pubkey().to_bytes(),
-            ))
-            .collection(Some(solana_program_3::pubkey::Pubkey::new_from_array(
-                collection.pubkey().to_bytes(),
-            )))
-            .payer(solana_program_3::pubkey::Pubkey::new_from_array(
-                payer.pubkey().to_bytes(),
-            ))
-            .authority(Some(solana_program_3::pubkey::Pubkey::new_from_array(
-                payer.pubkey().to_bytes(),
-            )))
-            .new_owner(solana_program_3::pubkey::Pubkey::new_from_array(
-                recipient.pubkey().to_bytes(),
-            ))
-            .instruction(),
+    let thawed_transfer = core_transfer_instruction(
+        asset.pubkey(),
+        collection.pubkey(),
+        payer.pubkey(),
+        recipient.pubkey(),
+        oracle,
     );
     send(&mut svm, payer.pubkey(), &[thawed_transfer], &[&payer])
         .unwrap_or_else(|error| panic!("{error}"));
@@ -415,6 +497,145 @@ fn test_create_stake_and_unstake() {
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(total_staked(&svm, collection.pubkey()), 1);
 
+
+    clock.slot = 3_000;
+    clock.unix_timestamp = 9 * 60 * 60 - 60;
+    svm.set_sysvar(&clock);
+    let vault_before_open_crank = svm.get_balance(&lite_pubkey(crank_vault)).unwrap();
+    let boundary_update = update_oracle_instruction(
+        program_id,
+        payer.pubkey(),
+        config,
+        oracle,
+        crank_vault,
+    );
+    send(&mut svm, payer.pubkey(), &[boundary_update.clone()], &[&payer])
+        .unwrap_or_else(|error| panic!("{error}"));
+    let vault_after_open_crank = svm.get_balance(&lite_pubkey(crank_vault)).unwrap();
+    assert_eq!(
+        vault_before_open_crank - vault_after_open_crank,
+        solana_nft_staking_core::constants::CRANK_REWARD_LAMPORTS
+    );
+
+    svm.expire_blockhash();
+    send(&mut svm, payer.pubkey(), &[boundary_update], &[&payer])
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(
+        svm.get_balance(&lite_pubkey(crank_vault)).unwrap(),
+        vault_after_open_crank
+    );
+
+    let time_restricted_asset = Keypair::new();
+    let mint_time_asset = lite_instruction(AnchorInstruction::new_with_bytes(
+        program_id,
+        &solana_nft_staking_core::instruction::MintNft {
+            name: "Time Restricted NFT".to_string(),
+            uri: "https://example.com/time.json".to_string(),
+        }
+        .data(),
+        solana_nft_staking_core::accounts::MintNft {
+            owner: payer.pubkey(),
+            asset: time_restricted_asset.pubkey(),
+            config,
+            collection: collection.pubkey(),
+            system_program: system_program::ID,
+            core_program: Pubkey::new_from_array(mpl_core::ID.to_bytes()),
+        }
+        .to_account_metas(None),
+    ));
+    send(
+        &mut svm,
+        payer.pubkey(),
+        &[mint_time_asset],
+        &[&payer, &time_restricted_asset],
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+
+    let outside_hours_transfer = program_transfer_instruction(
+        program_id,
+        payer.pubkey(),
+        config,
+        collection.pubkey(),
+        time_restricted_asset.pubkey(),
+        oracle,
+        recipient.pubkey(),
+    );
+    assert!(send(
+        &mut svm,
+        payer.pubkey(),
+        &[outside_hours_transfer.clone()],
+        &[&payer],
+    )
+    .is_err());
+
+    clock = svm.get_sysvar();
+    clock.slot = 4_000;
+    clock.unix_timestamp = 9 * 60 * 60 + 5 * 60;
+    svm.set_sysvar(&clock);
+    svm.expire_blockhash();
+    let vault_before_open_hours = svm.get_balance(&lite_pubkey(crank_vault)).unwrap();
+    let update_open = update_oracle_instruction(
+        program_id,
+        payer.pubkey(),
+        config,
+        oracle,
+        crank_vault,
+    );
+    send(&mut svm, payer.pubkey(), &[update_open], &[&payer])
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(
+        svm.get_balance(&lite_pubkey(crank_vault)).unwrap(),
+        vault_before_open_hours
+    );
+
+    svm.expire_blockhash();
+    let inside_hours_transfer = program_transfer_instruction(
+        program_id,
+        payer.pubkey(),
+        config,
+        collection.pubkey(),
+        time_restricted_asset.pubkey(),
+        oracle,
+        recipient.pubkey(),
+    );
+    send(&mut svm, payer.pubkey(), &[inside_hours_transfer], &[&payer])
+        .unwrap_or_else(|error| panic!("{error}"));
+
+    clock = svm.get_sysvar();
+    clock.slot = 5_000;
+    clock.unix_timestamp = 17 * 60 * 60;
+    svm.set_sysvar(&clock);
+    let vault_before_close_crank = svm.get_balance(&lite_pubkey(crank_vault)).unwrap();
+    let update_close = update_oracle_instruction(
+        program_id,
+        payer.pubkey(),
+        config,
+        oracle,
+        crank_vault,
+    );
+    send(&mut svm, payer.pubkey(), &[update_close], &[&payer])
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(
+        vault_before_close_crank - svm.get_balance(&lite_pubkey(crank_vault)).unwrap(),
+        solana_nft_staking_core::constants::CRANK_REWARD_LAMPORTS
+    );
+
+    let closed_hours_transfer = program_transfer_instruction(
+        program_id,
+        recipient.pubkey(),
+        config,
+        collection.pubkey(),
+        time_restricted_asset.pubkey(),
+        oracle,
+        payer.pubkey(),
+    );
+    assert!(send(
+        &mut svm,
+        recipient.pubkey(),
+        &[closed_hours_transfer],
+        &[&recipient],
+    )
+    .is_err());
     let attacker_reward_account = associated_token::get_associated_token_address(
         &attacker.pubkey(),
         &reward_mint.pubkey(),
