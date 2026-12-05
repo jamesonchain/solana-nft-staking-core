@@ -1,6 +1,7 @@
 pub mod create_collection;
 pub mod claim_rewards;
 pub mod burn_staked_nft;
+pub mod collection_stats;
 pub mod mint_nft;
 pub mod stake;
 pub mod unstake;

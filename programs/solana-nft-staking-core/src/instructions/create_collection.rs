@@ -1,6 +1,9 @@
 use anchor_lang::{prelude::*, solana_program::program::invoke};
 use anchor_spl::{token::Mint, token::Token};
-use mpl_core::instructions::CreateCollectionV2Builder;
+use mpl_core::{
+    instructions::CreateCollectionV2Builder,
+    types::{Attribute, Attributes, Plugin, PluginAuthority, PluginAuthorityPair},
+};
 
 use crate::{
     constants::CONFIG_SEED,
@@ -46,6 +49,15 @@ pub fn handle_create_collection(
         .payer(core_pubkey(ctx.accounts.payer.key()))
         .name(name)
         .uri(uri)
+        .plugins(vec![PluginAuthorityPair {
+            plugin: Plugin::Attributes(Attributes {
+                attribute_list: vec![Attribute {
+                    key: "total_staked".to_string(),
+                    value: "0".to_string(),
+                }],
+            }),
+            authority: Some(PluginAuthority::UpdateAuthority),
+        }])
         .instruction();
     let instruction = to_anchor_instruction(instruction);
 

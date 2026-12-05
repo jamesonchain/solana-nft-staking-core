@@ -1,7 +1,11 @@
 use {
     anchor_lang::{
         prelude::Pubkey,
-        solana_program::{instruction::Instruction as AnchorInstruction, system_program},
+        solana_program::{
+            account_info::AccountInfo,
+            instruction::Instruction as AnchorInstruction,
+            system_program,
+        },
         AccountDeserialize, InstructionData, ToAccountMetas,
     },
     anchor_spl::{associated_token, token::TokenAccount},
@@ -89,6 +93,35 @@ fn reward_balance(svm: &LiteSVM, reward_account: Pubkey) -> u64 {
     TokenAccount::try_deserialize(&mut data).unwrap().amount
 }
 
+fn total_staked(svm: &LiteSVM, collection: Pubkey) -> u64 {
+    let account = svm.get_account(&lite_pubkey(collection)).unwrap();
+    let owner = Pubkey::new_from_array(mpl_core::ID.to_bytes());
+    let mut lamports = account.lamports;
+    let mut data = account.data;
+    let account_info = AccountInfo::new(
+        &collection,
+        false,
+        false,
+        &mut lamports,
+        &mut data,
+        &owner,
+        false,
+    );
+    let (_, attributes, _) = mpl_core::fetch_collection_plugin::<mpl_core::types::Attributes>(
+        &account_info,
+        mpl_core::types::PluginType::Attributes,
+    )
+    .unwrap();
+    attributes
+        .attribute_list
+        .iter()
+        .find(|attribute| attribute.key == "total_staked")
+        .unwrap()
+        .value
+        .parse()
+        .unwrap()
+}
+
 #[test]
 fn test_create_stake_and_unstake() {
     let program_id = solana_nft_staking_core::id();
@@ -156,6 +189,7 @@ fn test_create_stake_and_unstake() {
         &[&payer, &collection, &reward_mint],
     )
     .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(total_staked(&svm, collection.pubkey()), 0);
 
     let mint_nft = lite_instruction(AnchorInstruction::new_with_bytes(
         program_id,
@@ -198,6 +232,7 @@ fn test_create_stake_and_unstake() {
     ));
     send(&mut svm, payer.pubkey(), &[stake], &[&payer])
         .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(total_staked(&svm, collection.pubkey()), 1);
 
     let mut clock: solana_clock::Clock = svm.get_sysvar();
     clock.slot = 1_000;
@@ -302,6 +337,7 @@ fn test_create_stake_and_unstake() {
         .unwrap_or_else(|error| panic!("{error}"));
 
     assert_eq!(reward_balance(&svm, reward_account), 2_400);
+    assert_eq!(total_staked(&svm, collection.pubkey()), 0);
     assert!(svm.get_account(&lite_pubkey(stake_record)).is_none());
 
     svm.expire_blockhash();
@@ -377,6 +413,7 @@ fn test_create_stake_and_unstake() {
     ));
     send(&mut svm, payer.pubkey(), &[stake_burn_asset], &[&payer])
         .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(total_staked(&svm, collection.pubkey()), 1);
 
     let attacker_reward_account = associated_token::get_associated_token_address(
         &attacker.pubkey(),
@@ -431,6 +468,7 @@ fn test_create_stake_and_unstake() {
         .unwrap_or_else(|error| panic!("{error}"));
 
     assert_eq!(reward_balance(&svm, reward_account), 102_400);
+    assert_eq!(total_staked(&svm, collection.pubkey()), 0);
     let burned_asset = svm
         .get_account(&lite_pubkey(burn_asset.pubkey()))
         .expect("Core keeps an Uninitialized tombstone after burn");

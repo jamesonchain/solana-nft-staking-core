@@ -6,7 +6,7 @@ use mpl_core::{
 
 use crate::{
     constants::CONFIG_SEED,
-    core_cpi::{core_pubkey, to_anchor_instruction, Core},
+    core_cpi::{core_pubkey, to_anchor_instruction, Core, CORE_ID},
     state::Config,
 };
 
@@ -19,7 +19,7 @@ pub struct MintNft<'info> {
     #[account(seeds = [CONFIG_SEED], bump = config.bump)]
     pub config: Account<'info, Config>,
     /// CHECK: The address must match the collection stored in Config.
-    #[account(mut, address = config.collection)]
+    #[account(mut, address = config.collection, owner = CORE_ID)]
     pub collection: UncheckedAccount<'info>,
     pub system_program: Program<'info, System>,
     pub core_program: Program<'info, Core>,

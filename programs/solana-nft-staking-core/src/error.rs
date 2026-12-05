@@ -10,4 +10,6 @@ pub enum ErrorCode {
     InvalidTime,
     #[msg("Reward calculation overflowed")]
     MathOverflow,
+    #[msg("The collection is missing a valid total_staked attribute")]
+    InvalidCollectionStats,
 }

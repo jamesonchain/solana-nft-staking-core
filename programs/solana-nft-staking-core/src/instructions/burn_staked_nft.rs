@@ -23,7 +23,7 @@ pub struct BurnStakedNft<'info> {
     #[account(seeds = [CONFIG_SEED], bump = config.bump)]
     pub config: Account<'info, Config>,
     /// CHECK: The address must match the collection stored in Config.
-    #[account(mut, address = config.collection)]
+    #[account(mut, address = config.collection, owner = CORE_ID)]
     pub collection: UncheckedAccount<'info>,
     /// CHECK: The owner constraint verifies Core ownership and the handler decodes the asset owner.
     #[account(mut, owner = CORE_ID)]
@@ -120,6 +120,21 @@ pub fn handle_burn_staked_nft(ctx: Context<BurnStakedNft>) -> Result<()> {
             ctx.accounts.core_program.to_account_info(),
         ],
         &[signer_seeds],
+    )?;
+
+    let collection = ctx.accounts.collection.to_account_info();
+    let owner = ctx.accounts.owner.to_account_info();
+    let config = ctx.accounts.config.to_account_info();
+    let system_program = ctx.accounts.system_program.to_account_info();
+    let core_program = ctx.accounts.core_program.to_account_info();
+    super::collection_stats::adjust_total_staked(
+        &collection,
+        &owner,
+        &config,
+        &system_program,
+        &core_program,
+        ctx.accounts.config.bump,
+        false,
     )?;
 
     Ok(())
