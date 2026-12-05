@@ -56,6 +56,39 @@ fn send(
         .map_err(|error| format!("transaction failed: {error:?}"))
 }
 
+fn claim_rewards_instruction(
+    owner: Pubkey,
+    program_id: Pubkey,
+    config: Pubkey,
+    asset: Pubkey,
+    stake_record: Pubkey,
+    reward_mint: Pubkey,
+    reward_account: Pubkey,
+) -> Instruction {
+    lite_instruction(AnchorInstruction::new_with_bytes(
+        program_id,
+        &solana_nft_staking_core::instruction::ClaimRewards {}.data(),
+        solana_nft_staking_core::accounts::ClaimRewards {
+            owner,
+            config,
+            asset,
+            stake_record,
+            reward_mint,
+            reward_account,
+            token_program: anchor_spl::token::ID,
+            associated_token_program: associated_token::ID,
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+    ))
+}
+
+fn reward_balance(svm: &LiteSVM, reward_account: Pubkey) -> u64 {
+    let account = svm.get_account(&lite_pubkey(reward_account)).unwrap();
+    let mut data: &[u8] = &account.data;
+    TokenAccount::try_deserialize(&mut data).unwrap().amount
+}
+
 #[test]
 fn test_create_stake_and_unstake() {
     let program_id = solana_nft_staking_core::id();
@@ -64,6 +97,7 @@ fn test_create_stake_and_unstake() {
     let reward_mint = Keypair::new();
     let asset = Keypair::new();
     let recipient = Keypair::new();
+    let attacker = Keypair::new();
     let config = Pubkey::find_program_address(
         &[solana_nft_staking_core::constants::CONFIG_SEED],
         &program_id,
@@ -92,6 +126,8 @@ fn test_create_stake_and_unstake() {
     svm.add_program(lite_pubkey(program_id), program_bytes)
         .unwrap();
     svm.airdrop(&lite_pubkey(payer.pubkey()), 5_000_000_000)
+        .unwrap();
+    svm.airdrop(&lite_pubkey(attacker.pubkey()), 1_000_000_000)
         .unwrap();
 
     let create_collection = lite_instruction(AnchorInstruction::new_with_bytes(
@@ -163,6 +199,56 @@ fn test_create_stake_and_unstake() {
     send(&mut svm, payer.pubkey(), &[stake], &[&payer])
         .unwrap_or_else(|error| panic!("{error}"));
 
+    let mut clock: solana_clock::Clock = svm.get_sysvar();
+    clock.slot = 1_000;
+    clock.unix_timestamp += 600;
+    svm.set_sysvar(&clock);
+
+    let reward_account = associated_token::get_associated_token_address(
+        &payer.pubkey(),
+        &reward_mint.pubkey(),
+    );
+    let wrong_owner_account = associated_token::get_associated_token_address(
+        &attacker.pubkey(),
+        &reward_mint.pubkey(),
+    );
+    let wrong_owner_claim = claim_rewards_instruction(
+        attacker.pubkey(),
+        program_id,
+        config,
+        asset.pubkey(),
+        stake_record,
+        reward_mint.pubkey(),
+        wrong_owner_account,
+    );
+    let wrong_owner_error = send(
+        &mut svm,
+        attacker.pubkey(),
+        &[wrong_owner_claim],
+        &[&attacker],
+    )
+    .expect_err("a different wallet must not claim this stake");
+    assert!(wrong_owner_error.contains("ConstraintHasOne"), "{wrong_owner_error}");
+
+    let claim = claim_rewards_instruction(
+        payer.pubkey(),
+        program_id,
+        config,
+        asset.pubkey(),
+        stake_record,
+        reward_mint.pubkey(),
+        reward_account,
+    );
+    send(&mut svm, payer.pubkey(), &[claim.clone()], &[&payer])
+        .unwrap_or_else(|error| panic!("{error}"));
+    let first_claim_balance = reward_balance(&svm, reward_account);
+    assert_eq!(first_claim_balance, 1_200);
+
+    svm.expire_blockhash();
+    send(&mut svm, payer.pubkey(), &[claim], &[&payer])
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(reward_balance(&svm, reward_account), first_claim_balance);
+
     let frozen_transfer = lite_instruction(
         TransferV1Builder::new()
             .asset(solana_program_3::pubkey::Pubkey::new_from_array(
@@ -189,15 +275,11 @@ fn test_create_stake_and_unstake() {
         "{frozen_error}"
     );
 
-    let mut clock: solana_clock::Clock = svm.get_sysvar();
-    clock.slot = 1_000;
+    clock = svm.get_sysvar();
+    clock.slot = 2_000;
     clock.unix_timestamp += 600;
     svm.set_sysvar(&clock);
 
-    let reward_account = associated_token::get_associated_token_address(
-        &payer.pubkey(),
-        &reward_mint.pubkey(),
-    );
     let unstake = lite_instruction(AnchorInstruction::new_with_bytes(
         program_id,
         &solana_nft_staking_core::instruction::Unstake {}.data(),
@@ -219,10 +301,7 @@ fn test_create_stake_and_unstake() {
     send(&mut svm, payer.pubkey(), &[unstake], &[&payer])
         .unwrap_or_else(|error| panic!("{error}"));
 
-    let account = svm.get_account(&lite_pubkey(reward_account)).unwrap();
-    let mut data: &[u8] = &account.data;
-    let rewards = TokenAccount::try_deserialize(&mut data).unwrap();
-    assert!(rewards.amount > 0);
+    assert_eq!(reward_balance(&svm, reward_account), 2_400);
     assert!(svm.get_account(&lite_pubkey(stake_record)).is_none());
 
     svm.expire_blockhash();

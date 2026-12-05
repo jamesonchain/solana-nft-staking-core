@@ -72,7 +72,9 @@ pub fn handle_stake(ctx: Context<Stake>) -> Result<()> {
 
     ctx.accounts.stake_record.owner = ctx.accounts.owner.key();
     ctx.accounts.stake_record.asset = ctx.accounts.asset.key();
-    ctx.accounts.stake_record.staked_at = Clock::get()?.unix_timestamp;
+    let now = Clock::get()?.unix_timestamp;
+    ctx.accounts.stake_record.staked_at = now;
+    ctx.accounts.stake_record.last_claim_at = now;
 
     Ok(())
 }

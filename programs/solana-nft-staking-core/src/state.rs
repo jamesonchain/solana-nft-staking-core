@@ -16,4 +16,5 @@ pub struct StakeRecord {
     pub owner: Pubkey,
     pub asset: Pubkey,
     pub staked_at: i64,
+    pub last_claim_at: i64,
 }

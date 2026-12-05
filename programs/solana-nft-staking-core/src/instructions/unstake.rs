@@ -63,7 +63,7 @@ pub fn handle_unstake(ctx: Context<Unstake>) -> Result<()> {
 
     let elapsed = Clock::get()?
         .unix_timestamp
-        .checked_sub(ctx.accounts.stake_record.staked_at)
+        .checked_sub(ctx.accounts.stake_record.last_claim_at)
         .ok_or(ErrorCode::InvalidTime)?;
     let elapsed = u64::try_from(elapsed).map_err(|_| error!(ErrorCode::InvalidTime))?;
     let reward = elapsed

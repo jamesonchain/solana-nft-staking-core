@@ -29,6 +29,10 @@ pub mod solana_nft_staking_core {
         crate::instructions::mint_nft::handle_mint_nft(ctx, name, uri)
     }
 
+    pub fn claim_rewards(ctx: Context<ClaimRewards>) -> Result<()> {
+        crate::instructions::claim_rewards::handle_claim_rewards(ctx)
+    }
+
     pub fn stake(ctx: Context<Stake>) -> Result<()> {
         crate::instructions::stake::handle_stake(ctx)
     }
