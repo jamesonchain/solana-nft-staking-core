@@ -1,7 +1,7 @@
 use anchor_lang::{prelude::*, solana_program::program::invoke_signed};
 use mpl_core::{
     instructions::CreateV2Builder,
-    types::{FreezeDelegate, Plugin, PluginAuthority, PluginAuthorityPair},
+    types::{BurnDelegate, FreezeDelegate, Plugin, PluginAuthority, PluginAuthorityPair},
 };
 
 use crate::{
@@ -34,12 +34,20 @@ pub fn handle_mint_nft(ctx: Context<MintNft>, name: String, uri: String) -> Resu
         .owner(Some(core_pubkey(ctx.accounts.owner.key())))
         .name(name)
         .uri(uri)
-        .plugins(vec![PluginAuthorityPair {
-            plugin: Plugin::FreezeDelegate(FreezeDelegate { frozen: false }),
-            authority: Some(PluginAuthority::Address {
-                address: core_pubkey(ctx.accounts.config.key()),
-            }),
-        }])
+        .plugins(vec![
+            PluginAuthorityPair {
+                plugin: Plugin::FreezeDelegate(FreezeDelegate { frozen: false }),
+                authority: Some(PluginAuthority::Address {
+                    address: core_pubkey(ctx.accounts.config.key()),
+                }),
+            },
+            PluginAuthorityPair {
+                plugin: Plugin::BurnDelegate(BurnDelegate {}),
+                authority: Some(PluginAuthority::Address {
+                    address: core_pubkey(ctx.accounts.config.key()),
+                }),
+            },
+        ])
         .instruction();
     let instruction = to_anchor_instruction(instruction);
 

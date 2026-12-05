@@ -326,4 +326,115 @@ fn test_create_stake_and_unstake() {
     );
     send(&mut svm, payer.pubkey(), &[thawed_transfer], &[&payer])
         .unwrap_or_else(|error| panic!("{error}"));
+
+    let burn_asset = Keypair::new();
+    let burn_stake_record = Pubkey::find_program_address(
+        &[
+            solana_nft_staking_core::constants::STAKE_SEED,
+            burn_asset.pubkey().as_ref(),
+        ],
+        &program_id,
+    )
+    .0;
+    let mint_burn_asset = lite_instruction(AnchorInstruction::new_with_bytes(
+        program_id,
+        &solana_nft_staking_core::instruction::MintNft {
+            name: "Burn Bonus NFT".to_string(),
+            uri: "https://example.com/burn.json".to_string(),
+        }
+        .data(),
+        solana_nft_staking_core::accounts::MintNft {
+            owner: payer.pubkey(),
+            asset: burn_asset.pubkey(),
+            config,
+            collection: collection.pubkey(),
+            system_program: system_program::ID,
+            core_program: Pubkey::new_from_array(mpl_core::ID.to_bytes()),
+        }
+        .to_account_metas(None),
+    ));
+    send(
+        &mut svm,
+        payer.pubkey(),
+        &[mint_burn_asset],
+        &[&payer, &burn_asset],
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+
+    let stake_burn_asset = lite_instruction(AnchorInstruction::new_with_bytes(
+        program_id,
+        &solana_nft_staking_core::instruction::Stake {}.data(),
+        solana_nft_staking_core::accounts::Stake {
+            owner: payer.pubkey(),
+            config,
+            collection: collection.pubkey(),
+            asset: burn_asset.pubkey(),
+            stake_record: burn_stake_record,
+            system_program: system_program::ID,
+            core_program: Pubkey::new_from_array(mpl_core::ID.to_bytes()),
+        }
+        .to_account_metas(None),
+    ));
+    send(&mut svm, payer.pubkey(), &[stake_burn_asset], &[&payer])
+        .unwrap_or_else(|error| panic!("{error}"));
+
+    let attacker_reward_account = associated_token::get_associated_token_address(
+        &attacker.pubkey(),
+        &reward_mint.pubkey(),
+    );
+    let wrong_owner_burn = lite_instruction(AnchorInstruction::new_with_bytes(
+        program_id,
+        &solana_nft_staking_core::instruction::BurnStakedNft {}.data(),
+        solana_nft_staking_core::accounts::BurnStakedNft {
+            owner: attacker.pubkey(),
+            config,
+            collection: collection.pubkey(),
+            asset: burn_asset.pubkey(),
+            stake_record: burn_stake_record,
+            reward_mint: reward_mint.pubkey(),
+            reward_account: attacker_reward_account,
+            token_program: anchor_spl::token::ID,
+            associated_token_program: associated_token::ID,
+            system_program: system_program::ID,
+            core_program: Pubkey::new_from_array(mpl_core::ID.to_bytes()),
+        }
+        .to_account_metas(None),
+    ));
+    let wrong_burn_error = send(
+        &mut svm,
+        attacker.pubkey(),
+        &[wrong_owner_burn],
+        &[&attacker],
+    )
+    .expect_err("a different wallet must not burn this stake");
+    assert!(wrong_burn_error.contains("ConstraintHasOne"), "{wrong_burn_error}");
+
+    let burn = lite_instruction(AnchorInstruction::new_with_bytes(
+        program_id,
+        &solana_nft_staking_core::instruction::BurnStakedNft {}.data(),
+        solana_nft_staking_core::accounts::BurnStakedNft {
+            owner: payer.pubkey(),
+            config,
+            collection: collection.pubkey(),
+            asset: burn_asset.pubkey(),
+            stake_record: burn_stake_record,
+            reward_mint: reward_mint.pubkey(),
+            reward_account,
+            token_program: anchor_spl::token::ID,
+            associated_token_program: associated_token::ID,
+            system_program: system_program::ID,
+            core_program: Pubkey::new_from_array(mpl_core::ID.to_bytes()),
+        }
+        .to_account_metas(None),
+    ));
+    send(&mut svm, payer.pubkey(), &[burn], &[&payer])
+        .unwrap_or_else(|error| panic!("{error}"));
+
+    assert_eq!(reward_balance(&svm, reward_account), 102_400);
+    let burned_asset = svm
+        .get_account(&lite_pubkey(burn_asset.pubkey()))
+        .expect("Core keeps an Uninitialized tombstone after burn");
+    assert_eq!(burned_asset.data.as_slice(), &[0]);
+    assert!(mpl_core::accounts::BaseAssetV1::from_bytes(&burned_asset.data).is_err());
+    assert!(svm.get_account(&lite_pubkey(burn_stake_record)).is_none());
 }

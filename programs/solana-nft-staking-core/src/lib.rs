@@ -33,6 +33,10 @@ pub mod solana_nft_staking_core {
         crate::instructions::claim_rewards::handle_claim_rewards(ctx)
     }
 
+    pub fn burn_staked_nft(ctx: Context<BurnStakedNft>) -> Result<()> {
+        crate::instructions::burn_staked_nft::handle_burn_staked_nft(ctx)
+    }
+
     pub fn stake(ctx: Context<Stake>) -> Result<()> {
         crate::instructions::stake::handle_stake(ctx)
     }
