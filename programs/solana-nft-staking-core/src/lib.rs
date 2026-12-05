@@ -1,4 +1,5 @@
 pub mod constants;
+pub mod core_cpi;
 pub mod error;
 pub mod instructions;
 pub mod state;
@@ -15,11 +16,24 @@ declare_id!("BFWgBVro2XghN3Zgw3cYE6EoJ2ixvnigyteDmyKnJgHc");
 pub mod solana_nft_staking_core {
     use super::*;
 
-    pub fn initialize(ctx: Context<Initialize>) -> Result<()> {
-        crate::instructions::initialize::handle_initialize(ctx)
+    pub fn create_collection(
+        ctx: Context<CreateCollection>,
+        name: String,
+        uri: String,
+        reward_rate: u64,
+    ) -> Result<()> {
+        crate::instructions::create_collection::handle_create_collection(ctx, name, uri, reward_rate)
     }
 
-    pub fn increment(ctx: Context<Increment>) -> Result<()> {
-        crate::instructions::increment::handle_increment(ctx)
+    pub fn mint_nft(ctx: Context<MintNft>, name: String, uri: String) -> Result<()> {
+        crate::instructions::mint_nft::handle_mint_nft(ctx, name, uri)
+    }
+
+    pub fn stake(ctx: Context<Stake>) -> Result<()> {
+        crate::instructions::stake::handle_stake(ctx)
+    }
+
+    pub fn unstake(ctx: Context<Unstake>) -> Result<()> {
+        crate::instructions::unstake::handle_unstake(ctx)
     }
 }

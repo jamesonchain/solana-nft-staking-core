@@ -2,8 +2,12 @@ use anchor_lang::prelude::*;
 
 #[error_code]
 pub enum ErrorCode {
-    #[msg("Only the counter authority can update this counter")]
-    Unauthorized,
-    #[msg("Counter has reached the maximum value")]
-    CounterOverflow,
+    #[msg("The signer does not own this Core asset")]
+    WrongOwner,
+    #[msg("The Core asset data is invalid")]
+    InvalidAsset,
+    #[msg("The current time is earlier than the recorded stake time")]
+    InvalidTime,
+    #[msg("Reward calculation overflowed")]
+    MathOverflow,
 }
